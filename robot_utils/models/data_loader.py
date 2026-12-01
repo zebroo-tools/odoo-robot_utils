@@ -1,7 +1,6 @@
 import tempfile
 import time
 import os
-import arrow
 import base64
 from pathlib import Path
 from odoo import api, models
@@ -10,6 +9,26 @@ from pathlib import Path
 from odoo import api, models
 from odoo.tools.convert import convert_xml_import, convert_csv_import
 import inspect
+from datetime import datetime, timezone
+
+
+def _to_utc(value):
+    """Accept what arrow.get() accepted here: epoch number, ISO string or datetime.
+
+    Naive values count as UTC, as with arrow.
+    """
+    if isinstance(value, str):
+        try:
+            value = float(value)
+        except ValueError:
+            value = datetime.fromisoformat(value)
+    if isinstance(value, (int, float)):
+        return datetime.fromtimestamp(value, tz=timezone.utc)
+    if not isinstance(value, datetime):
+        raise TypeError(f"Unsupported timestamp: {value!r}")
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 class DataLoader(models.AbstractModel):
@@ -20,16 +39,16 @@ class DataLoader(models.AbstractModel):
     def get_latest_file_in_folder(
         self, parent_dir, glob, younger_than, wait_until_exists
     ):
-        younger_than = arrow.get(younger_than)
-        started = arrow.get()
-        while (arrow.get() - started).total_seconds() < 20:
+        younger_than = _to_utc(younger_than)
+        started = time.monotonic()
+        while time.monotonic() - started < 20:
             files = list(
                 sorted(
                     Path(parent_dir).glob(glob or "**/*"),
                     key=lambda x: x.stat().st_mtime,
                 )
             )
-            files = [x for x in files if arrow.get(x.stat().st_mtime) > younger_than]
+            files = [x for x in files if _to_utc(x.stat().st_mtime) > younger_than]
             if files:
                 file = files[-1]
                 return {
