@@ -8,5 +8,4 @@
         "security/access.xml",
     ],
     "license": "Other proprietary",
-    "external_dependencies": {"python": ["arrow"], "bin": []},
 }

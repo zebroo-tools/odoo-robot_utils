@@ -1,6 +1,6 @@
 import inspect
-from datetime import date
-import arrow
+import calendar
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import json
 import shutil
@@ -95,6 +95,32 @@ def interpret_equals(string):
     return res
 
 
+_TIMEDELTA_UNITS = ("weeks", "days", "hours", "minutes", "seconds", "microseconds")
+
+
+def shift_datetime(value, **params):
+    """Shift a datetime like arrow's shift() did, with the standard library.
+
+    Supports years, months and the timedelta units. Months and years keep the
+    day of month and clamp it to the last day of the target month.
+    """
+    unknown = set(params) - {"years", "months", *_TIMEDELTA_UNITS}
+    if unknown:
+        raise ValueError(f"Unsupported shift unit(s): {', '.join(sorted(unknown))}")
+    months = params.get("years", 0) * 12 + params.get("months", 0)
+    if months:
+        if int(months) != months:
+            raise ValueError("years/months must be whole numbers")
+        total = value.year * 12 + value.month - 1 + int(months)
+        year, month = divmod(total, 12)
+        month += 1
+        day = min(value.day, calendar.monthrange(year, month)[1])
+        value = value.replace(year=year, month=month, day=day)
+    return value + timedelta(
+        **{unit: params[unit] for unit in _TIMEDELTA_UNITS if unit in params}
+    )
+
+
 class Encoder(json.JSONEncoder):
     def default(self, obj):
         if isinstance(obj, DotDict):
@@ -165,12 +191,12 @@ class tools(object):
         return date.today()
 
     def get_now(self, shiftparams={}):
-        d = arrow.get()
+        d = datetime.now(timezone.utc)
         if shiftparams:
             if isinstance(shiftparams, str):
                 shiftparams = interpret_equals(shiftparams)
-            d = d.shift(**shiftparams)
-        return d.datetime
+            d = shift_datetime(d, **shiftparams)
+        return d
 
     def get_now_formatted(self, format="default", shiftparams={}):
         res = self.get_now(shiftparams=shiftparams)
@@ -230,9 +256,9 @@ class tools(object):
 
     def internal_wait_for_marker(self, server, db, user, password, name, timeout=120):
         odoo, uid = self._odoo(server, db, user, password)
-        deadline = arrow.get().shift(seconds=timeout)
+        deadline = time.monotonic() + float(timeout)
         marker_name = f"robot-marker{name}"
-        while arrow.get() < deadline:
+        while time.monotonic() < deadline:
             if odoo.execute_kw(
                 db,
                 uid,
